@@ -4,3 +4,8 @@ __pycache__/
 *.pyc
 config_test.json
 .ipynb_checkpoints/
+
+# Python virtual environments
+.venv/
+venv/
+env/
