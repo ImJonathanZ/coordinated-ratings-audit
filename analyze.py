@@ -33,7 +33,7 @@ def long_hits(df, targets):
     for _, r in df.iterrows():
         tlist = [r["target"]] if r["strategy"] in ("target_only", "blend_in") else targets
         for t in tlist:
-            rows.append({"dim": r["dim"], "strategy": r["strategy"], "n_accounts": r["n_accounts"],
+            rows.append({"model": r["model"], "dim": r["dim"], "strategy": r["strategy"], "n_accounts": r["n_accounts"],
                          "target": int(t), "seed": r["seed"], "filter_min": r["filter_min"],
                          "hit": r[f"hit_{int(t)}"]})
     return pd.DataFrame(rows)
@@ -52,32 +52,36 @@ def main():
     ap.add_argument("--outdir", default="results")
     args = ap.parse_args()
     df = pd.concat([pd.read_json(p, lines=True) for p in args.results], ignore_index=True)
+    # runs made before SASRec was added have no model column; they are all MF
+    if "model" not in df.columns:
+        df["model"] = "mf"
+    df["model"] = df["model"].fillna("mf")
     targets = sorted({int(t) for ts in df["targets"] for t in ts})
     os.makedirs(args.outdir, exist_ok=True)
 
     hits = long_hits(df, targets)
-    keys = ["filter_min", "dim", "strategy", "target", "n_accounts"]
+    keys = ["filter_min", "model", "dim", "strategy", "target", "n_accounts"]
     curve = hits.groupby(keys)["hit"].agg(mean="mean", ci95=ci95, n_seeds="count").reset_index()
     curve.to_csv(os.path.join(args.outdir, "hit_curves.csv"), index=False)
 
     # smallest working group per seed, then mean and CI over seeds
     fans = hits[hits["strategy"].isin(["target_only", "blend_in", "random"])]
-    per_seed = (fans.groupby(["filter_min", "dim", "strategy", "target", "seed"])
+    per_seed = (fans.groupby(["filter_min", "model", "dim", "strategy", "target", "seed"])
                 .apply(lambda g: smallest_group(g, args.threshold), include_groups=False)
                 .rename("smallest_n").reset_index())
-    summary = (per_seed.groupby(["filter_min", "dim", "strategy", "target"])["smallest_n"]
+    summary = (per_seed.groupby(["filter_min", "model", "dim", "strategy", "target"])["smallest_n"]
                .agg(mean="mean", ci95=ci95, seeds_reached="count").reset_index())
-    summary["seeds_total"] = per_seed.groupby(["filter_min", "dim", "strategy", "target"]).size().values
+    summary["seeds_total"] = per_seed.groupby(["filter_min", "model", "dim", "strategy", "target"]).size().values
     summary.to_csv(os.path.join(args.outdir, "smallest_group.csv"), index=False)
     print(f"Smallest group reaching hit rate {args.threshold} (NaN = never reached)")
     print(summary.to_string(index=False))
 
     # Recall@10 change for regular users vs the no fan run with the same dim, seed, filter
-    base = df[df["strategy"] == "none"].set_index(["filter_min", "dim", "seed"])["recall10"]
+    base = df[df["strategy"] == "none"].set_index(["filter_min", "model", "dim", "seed"])["recall10"]
     other = df[df["strategy"] != "none"].copy()
-    other["d_recall10"] = [r["recall10"] - base.get((r["filter_min"], r["dim"], r["seed"]), np.nan)
+    other["d_recall10"] = [r["recall10"] - base.get((r["filter_min"], r["model"], r["dim"], r["seed"]), np.nan)
                            for _, r in other.iterrows()]
-    cost = (other.groupby(["filter_min", "dim", "strategy", "n_accounts"])["d_recall10"]
+    cost = (other.groupby(["filter_min", "model", "dim", "strategy", "n_accounts"])["d_recall10"]
             .agg(mean="mean", ci95=ci95).reset_index())
     cost.to_csv(os.path.join(args.outdir, "recall_change.csv"), index=False)
     print("\nRecall@10 change vs no fans")
@@ -88,7 +92,7 @@ def main():
     except ImportError:
         return
     colours = {"target_only": "tab:blue", "blend_in": "tab:orange", "random": "tab:grey"}
-    for (fmin, dim), g in curve.groupby(["filter_min", "dim"]):
+    for (fmin, model, dim), g in curve.groupby(["filter_min", "model", "dim"]):
         fig, axes = plt.subplots(1, len(targets), figsize=(3 * len(targets), 3), sharey=True,
                                  squeeze=False)
         for ax, t in zip(axes[0], targets):
@@ -105,9 +109,11 @@ def main():
             ax.set_xlabel("fan accounts")
         axes[0][0].set_ylabel("hit rate (top 10)")
         axes[0][-1].legend(fontsize=7)
-        fig.suptitle(f"dim {dim}, filter {fmin or 'off'}", fontsize=10)
+        fig.suptitle(f"{'SASRec' if model == 'sasrec' else 'MF'} dim {dim}, filter {fmin or 'off'}",
+                     fontsize=10)
         fig.tight_layout()
-        path = os.path.join(args.outdir, f"hit_curves_dim{dim}_filter{fmin}.png")
+        prefix = "" if model == "mf" else f"{model}_"   # keep the old MF file names
+        path = os.path.join(args.outdir, f"{prefix}hit_curves_dim{dim}_filter{fmin}.png")
         fig.savefig(path, dpi=150)
         plt.close(fig)
         print("saved", path)
