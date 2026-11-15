@@ -32,6 +32,6 @@
     "layers": 2,
     "heads": 2,
     "dropout": 0.2,
-    "seeds": [0, 1, 2]
+    "seeds": [0, 1, 2, 3, 4]
   }
 }

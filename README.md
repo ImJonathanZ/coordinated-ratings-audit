@@ -83,13 +83,24 @@ Filter runs later: `python sweep.py --filter 20 --out results/filter20.jsonl` (a
 `sasrec.py` adds a small SASRec (self attention over each account's rating history in
 timestamp order, 2 blocks, 2 heads, full softmax next item loss, early stopping on
 validation Recall@10). Settings are in the `sasrec` block of `config.json` (dim 64,
-lr 0.001, max length 200, dropout 0.2, seeds 0 to 2). Same split, fans, filter, ranking,
-Recall@10 and hit rate as MF, so results are directly comparable.
+lr 0.001, max length 200, dropout 0.2, seeds 0 to 4 like MF). Same split, targets, fan
+fractions, fans, filter, ranking, Recall@10 and hit rate as MF, so results are directly
+comparable.
 
 ```
+# 1. time one run first (watch the seconds column; epochs is in the jsonl)
+python sweep.py --model sasrec --strategies none --seeds 0 --out results/sasrec.jsonl
+# 2. main SASRec sweep: none, blend in, random over 5 seeds (285 runs incl. step 1)
 python sweep.py --model sasrec --strategies none blend_in random --out results/sasrec.jsonl
+# 3. target only at one seed (48 runs; should show zero effect, see below)
+python sweep.py --model sasrec --strategies target_only --seeds 0 --out results/sasrec.jsonl
+# 4. analysis next to MF
 python analyze.py results/main.jsonl results/sasrec.jsonl --threshold 0.01 --outdir results/sasrec_t001
 ```
+
+If one run takes much longer than about a minute on the GPU, cut `sasrec.seeds` to
+`[0, 1, 2]` in `config.json` before step 2. Filter runs work the same way as for MF
+(`--model sasrec --filter 50 --out results/sasrec_filter50.jsonl`).
 
 Things that differ from MF (say these in the methods):
 - SASRec ignores rating values. A 1 star rating is an interaction just like a 5 star one.

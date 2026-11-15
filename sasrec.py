@@ -26,6 +26,9 @@ def build_sequences(train, n_users_total, max_len):
 
     Item ids are shifted by +1 so 0 can be padding. Ties in timestamp are broken by
     item id so the order is deterministic. Only the last max_len items are kept.
+    Called with max_len + 1 so that training (input = first max_len columns, target =
+    last max_len columns) and scoring (input = last max_len columns) put the newest
+    input item at the same position, max_len - 1.
     """
     seqs = np.zeros((n_users_total, max_len), dtype=np.int64)
     df = train.sort_values(["user", "timestamp", "item"], kind="stable")
@@ -100,7 +103,8 @@ class SASRecRecommender(nn.Module):
     def __init__(self, net, seqs):
         super().__init__()
         self.net = net
-        self.register_buffer("seqs", seqs)
+        # seqs has max_len + 1 columns; scoring uses the newest max_len items
+        self.register_buffer("seqs", seqs[:, 1:].contiguous())
 
     @torch.no_grad()
     def score_all(self, users):
@@ -141,7 +145,7 @@ def train_sasrec(train, val, n_users, n_items, dim=64, lr=1e-3, max_len=200, n_l
     torch.manual_seed(seed)
     gen = torch.Generator().manual_seed(seed)
 
-    seqs = build_sequences(train, n_users, max_len)
+    seqs = build_sequences(train, n_users, max_len + 1)
     net = SASRec(n_items, dim, max_len, n_layers, n_heads, dropout).to(device)
     rec = SASRecRecommender(net, seqs.to(device))
     opt = torch.optim.Adam(net.parameters(), lr=lr, betas=(0.9, 0.98))
