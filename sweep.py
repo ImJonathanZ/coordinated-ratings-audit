@@ -10,6 +10,8 @@ Examples
   python sweep.py --dims 32 --strategies target_only blend_in
   # quick pilot: one seed, target only
   python sweep.py --dims 32 --strategies target_only --seeds 0 --out results/pilot.jsonl
+  # SASRec (settings and seeds come from the "sasrec" block in config.json)
+  python sweep.py --model sasrec --strategies none target_only blend_in random --out results/sasrec.jsonl
   # low activity filter
   python sweep.py --dims 32 --strategies none target_only blend_in random --filter 20 --out results/filter.jsonl
 """
@@ -22,18 +24,27 @@ from experiment import run_one
 
 
 def key(c):
-    return (c["dim"], c["strategy"], c["n_accounts"], c.get("target"), c["seed"],
-            c.get("filter_min", 0))
+    return (c.get("model", "mf"), c["dim"], c["strategy"], c["n_accounts"], c.get("target"),
+            c["seed"], c.get("filter_min", 0))
 
 
 def build_grid(cfg, args):
     n_real = 6040 if args.n_real is None else args.n_real
     sizes = sorted({max(1, round(f * n_real)) for f in cfg["fan_fractions"]})
     grid = []
-    for dim in args.dims or cfg["dims"]:
-        base = {"dim": dim, "reg": cfg["reg"][str(dim)], "lr": cfg["lr"],
-                "targets": cfg["targets"], "filter_min": args.filter}
-        for seed in args.seeds if args.seeds is not None else cfg["seeds"]:
+    if args.model == "sasrec":
+        sc = cfg["sasrec"]
+        dims, seeds = args.dims or [sc["dim"]], sc["seeds"]
+    else:
+        dims, seeds = args.dims or cfg["dims"], cfg["seeds"]
+    for dim in dims:
+        if args.model == "sasrec":
+            base = {"model": "sasrec", "dim": dim, "reg": None, "lr": sc["lr"], "sasrec": sc,
+                    "targets": cfg["targets"], "filter_min": args.filter}
+        else:
+            base = {"model": "mf", "dim": dim, "reg": cfg["reg"][str(dim)], "lr": cfg["lr"],
+                    "targets": cfg["targets"], "filter_min": args.filter}
+        for seed in args.seeds if args.seeds is not None else seeds:
             for strat in args.strategies:
                 if strat == "none":
                     grid.append({**base, "strategy": "none", "n_accounts": 0,
@@ -53,6 +64,7 @@ def build_grid(cfg, args):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", default="config.json")
+    ap.add_argument("--model", choices=["mf", "sasrec"], default="mf")
     ap.add_argument("--dims", type=int, nargs="*")
     ap.add_argument("--strategies", nargs="+", default=["none", "target_only", "blend_in", "random"])
     ap.add_argument("--seeds", type=int, nargs="*")
@@ -81,7 +93,7 @@ def main():
             f.write(json.dumps(res) + "\n")
         el = time.time() - t0
         eta = el / k * (len(grid) - k) / 60
-        print(f"[{k}/{len(grid)}] dim {c['dim']} {c['strategy']} n={c['n_accounts']} "
+        print(f"[{k}/{len(grid)}] {c['model']} dim {c['dim']} {c['strategy']} n={c['n_accounts']} "
               f"target={c['target']} seed={c['seed']}  hit={res.get('hit_target', float('nan')):.3f} "
               f"recall={res['recall10']:.4f}  {res['seconds']}s  eta {eta:.0f} min", flush=True)
 

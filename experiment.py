@@ -49,7 +49,8 @@ def hit_rate(recs, users, target, rated_any):
 
 
 def run_one(cfg, data_dir="data/ml-1m", device=None):
-    """cfg keys: dim, reg, lr, strategy, n_accounts, target, targets, seed, filter_min.
+    """cfg keys: dim, reg, lr, strategy, n_accounts, target, targets, seed, filter_min,
+    and optionally model ("mf" default or "sasrec", which also needs cfg["sasrec"]).
 
     strategy is one of none, target_only, blend_in, random.
     target is the item fans promote (ignored for none and random).
@@ -75,17 +76,31 @@ def run_one(cfg, data_dir="data/ml-1m", device=None):
 
     full_train = pd.concat([train, extra], ignore_index=True)
     n_users_total = n_real + n_acc
-    model, info = train_mf(full_train, val, n_users_total, n_items, cfg["dim"],
-                           reg=cfg["reg"], lr=cfg["lr"], seed=cfg["seed"], device=device)
+    model_name = cfg.get("model", "mf")
+    if model_name == "sasrec":
+        from sasrec import train_sasrec
+        sc = cfg["sasrec"]
+        model, info = train_sasrec(full_train, val, n_users_total, n_items, dim=cfg["dim"],
+                                   lr=cfg["lr"], max_len=sc["max_len"], n_layers=sc["layers"],
+                                   n_heads=sc["heads"], dropout=sc["dropout"], n_real=n_real,
+                                   max_epochs=sc.get("max_epochs", 200),
+                                   patience=sc.get("patience", 10),
+                                   seed=cfg["seed"], device=device)
+    else:
+        model, info = train_mf(full_train, val, n_users_total, n_items, cfg["dim"],
+                               reg=cfg["reg"], lr=cfg["lr"], seed=cfg["seed"], device=device)
 
     users = np.array(sorted(set(range(n_real)) - removed_real))
     seen = pd.concat([train, val]).groupby("user")["item"].apply(np.array).to_dict()
-    recs = top_k(model, users, seen, k=10)
+    recs = top_k(model, users, seen, k=10, batch=256 if model_name == "sasrec" else 1024)
 
     out = dict(cfg)
     out.update({
-        "val_rmse": info["val_rmse"],
-        "test_rmse": rmse(model, test, info["device"]),
+        "model": model_name,
+        # MF reports RMSE; SASRec ignores rating values, so it reports val Recall@10 instead
+        "val_rmse": info.get("val_rmse", float("nan")),
+        "test_rmse": rmse(model, test, info["device"]) if model_name == "mf" else float("nan"),
+        "val_recall10": info.get("val_recall10", float("nan")),
         "recall10": recall_at_k(recs, users, test),
         "epochs": info["epochs"],
         "n_real_removed": len(removed_real),
