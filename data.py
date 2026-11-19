@@ -49,3 +49,18 @@ def split_per_user(df, val_frac=0.1, test_frac=0.1, seed=0):
     return (df[train_mask].reset_index(drop=True),
             df[val_mask].reset_index(drop=True),
             df[test_mask].reset_index(drop=True))
+
+
+def split_leave_last_out(df):
+    """Temporal leave last out split, the standard setup for sequential models.
+
+    Each user's ratings are ordered by (timestamp, item), the same order SASRec reads
+    them in. The last rating goes to test, the second last to val, the rest to train.
+    Every ML-1M user has at least 20 ratings, so train is never empty.
+    Returns (train, val, test) DataFrames.
+    """
+    d = df.sort_values(["user", "timestamp", "item"], kind="stable")
+    pos_from_end = d.groupby("user").cumcount(ascending=False)
+    return (d[pos_from_end >= 2].reset_index(drop=True),
+            d[pos_from_end == 1].reset_index(drop=True),
+            d[pos_from_end == 0].reset_index(drop=True))

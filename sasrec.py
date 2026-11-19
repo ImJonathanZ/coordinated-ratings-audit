@@ -9,9 +9,12 @@ Used as the second model family next to MF. Differences from MF that matter here
 - Blend in fans rate the target last, so the training pairs they add are
   "popular movie -> target".
 
-Evaluation is kept identical to MF: one score vector per user from their train
-sequence, top 10 over movies not in train or val, Recall@10 on held out test ratings
->= 4, and the same hit rate definition.
+Evaluation uses a temporal leave last out split (experiment.get_data(split="last")):
+each user's last rating is test and the second last is val. Early stopping scores val
+from the train sequence; test is scored from train + val (set_history). The rest
+matches MF: top 10 over movies not in train or val, Recall@10 on test ratings >= 4,
+and the same hit rate definition. (On MF's random 10% holdout split, val Recall@10
+peaked after epoch 1 in every run, so early stopping kept a nearly untrained model.)
 """
 import copy
 
@@ -105,6 +108,11 @@ class SASRecRecommender(nn.Module):
         self.net = net
         # seqs has max_len + 1 columns; scoring uses the newest max_len items
         self.register_buffer("seqs", seqs[:, 1:].contiguous())
+
+    def set_history(self, df, n_users_total):
+        """Replace the scoring sequences, e.g. with train + val before scoring test."""
+        seqs = build_sequences(df, n_users_total, self.net.max_len + 1)
+        self.seqs = seqs[:, 1:].contiguous().to(self.seqs.device)
 
     @torch.no_grad()
     def score_all(self, users):
