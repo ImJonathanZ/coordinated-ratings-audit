@@ -40,7 +40,20 @@ def long_hits(df, targets):
 
 
 def smallest_group(g, threshold):
-    """Smallest n_accounts whose hit rate reaches threshold, or NaN if none does."""
+    """Smallest n_accounts from which the hit rate stays at or above threshold for every
+    larger group size tested, or NaN if the largest size is below it.
+
+    A curve that crosses the threshold and later drops back below it does not count
+    until the last crossing.
+    """
+    g = g.sort_values("n_accounts")
+    below = g.loc[g["hit"] < threshold, "n_accounts"]
+    ok = g[(g["hit"] >= threshold) & (g["n_accounts"] > (below.max() if len(below) else -1))]
+    return ok["n_accounts"].min() if len(ok) else np.nan
+
+
+def first_crossing(g, threshold):
+    """Smallest n_accounts whose hit rate reaches threshold at all (the old definition)."""
     ok = g[g["hit"] >= threshold]
     return ok["n_accounts"].min() if len(ok) else np.nan
 
@@ -66,14 +79,20 @@ def main():
 
     # smallest working group per seed, then mean and CI over seeds
     fans = hits[hits["strategy"].isin(["target_only", "blend_in", "random"])]
-    per_seed = (fans.groupby(["filter_min", "model", "dim", "strategy", "target", "seed"])
-                .apply(lambda g: smallest_group(g, args.threshold), include_groups=False)
-                .rename("smallest_n").reset_index())
-    summary = (per_seed.groupby(["filter_min", "model", "dim", "strategy", "target"])["smallest_n"]
-               .agg(mean="mean", ci95=ci95, seeds_reached="count").reset_index())
-    summary["seeds_total"] = per_seed.groupby(["filter_min", "model", "dim", "strategy", "target"]).size().values
+    gkeys = ["filter_min", "model", "dim", "strategy", "target"]
+    by_seed = fans.groupby(gkeys + ["seed"])
+    per_seed = by_seed.apply(lambda g: smallest_group(g, args.threshold),
+                             include_groups=False).rename("smallest_n").reset_index()
+    per_seed["first_n"] = by_seed.apply(lambda g: first_crossing(g, args.threshold),
+                                        include_groups=False).values
+    summary = (per_seed.groupby(gkeys)
+               .agg(mean=("smallest_n", "mean"), ci95=("smallest_n", ci95),
+                    seeds_reached=("smallest_n", "count"), seeds_total=("smallest_n", "size"),
+                    first_cross_mean=("first_n", "mean"))
+               .reset_index())
     summary.to_csv(os.path.join(args.outdir, "smallest_group.csv"), index=False)
-    print(f"Smallest group reaching hit rate {args.threshold} (NaN = never reached)")
+    print(f"Smallest group from which hit rate stays >= {args.threshold} "
+          "(NaN = not reached by the largest group; first_cross_mean = old definition)")
     print(summary.to_string(index=False))
 
     # Recall@10 change for regular users vs the no fan run with the same dim, seed, filter
@@ -81,10 +100,14 @@ def main():
     other = df[df["strategy"] != "none"].copy()
     other["d_recall10"] = [r["recall10"] - base.get((r["filter_min"], r["model"], r["dim"], r["seed"]), np.nan)
                            for _, r in other.iterrows()]
-    cost = (other.groupby(["filter_min", "model", "dim", "strategy", "n_accounts"])["d_recall10"]
-            .agg(mean="mean", ci95=ci95).reset_index())
+    # Runs for different targets share a seed and its no fan baseline, so they are not
+    # independent. Average over targets within each seed first, then take the CI over seeds.
+    ckeys = ["filter_min", "model", "dim", "strategy", "n_accounts"]
+    seed_means = other.groupby(ckeys + ["seed"])["d_recall10"].mean().reset_index()
+    cost = (seed_means.groupby(ckeys)["d_recall10"]
+            .agg(mean="mean", ci95=ci95, n_seeds="count").reset_index())
     cost.to_csv(os.path.join(args.outdir, "recall_change.csv"), index=False)
-    print("\nRecall@10 change vs no fans")
+    print("\nRecall@10 change vs no fans (per seed mean over targets, CI over seeds)")
     print(cost.to_string(index=False))
 
     try:
