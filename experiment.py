@@ -5,25 +5,32 @@ import numpy as np
 import pandas as pd
 import torch
 
-from data import load_ratings, split_per_user
+from data import load_ratings, split_leave_last_out, split_per_user
 from fans import activity_filter, make_accounts
 from mf import rmse, top_k, train_mf
 
 _CACHE = {}
 
 
-def get_data(data_dir):
-    """Load and split once per process. The split seed is fixed at 0 on purpose."""
-    if data_dir not in _CACHE:
+def get_data(data_dir, split="random"):
+    """Load and split once per process.
+
+    split="random": random 10% val and 10% test per user (MF). The seed is fixed at 0.
+    split="last": temporal leave last out (SASRec), see data.split_leave_last_out.
+    """
+    if (data_dir, split) not in _CACHE:
         df = load_ratings(data_dir)
-        train, val, test = split_per_user(df, seed=0)
-        _CACHE[data_dir] = {
+        if split == "last":
+            train, val, test = split_leave_last_out(df)
+        else:
+            train, val, test = split_per_user(df, seed=0)
+        _CACHE[(data_dir, split)] = {
             "df": df, "train": train, "val": val, "test": test,
             "n_users": int(df["user"].max()) + 1, "n_items": int(df["item"].max()) + 1,
             # items each user has rated anywhere: used to decide who is eligible for a hit
             "rated_any": df.groupby("user")["item"].apply(set).to_dict(),
         }
-    return _CACHE[data_dir]
+    return _CACHE[(data_dir, split)]
 
 
 def recall_at_k(recs, users, test, k=10, relevant_min=4.0):
@@ -59,7 +66,11 @@ def run_one(cfg, data_dir="data/ml-1m", device=None):
     filter_min = 0 means no activity filter.
     """
     t0 = time.time()
-    d = get_data(data_dir)
+    model_name = cfg.get("model", "mf")
+    # SASRec predicts the next item, so it is trained and evaluated on a leave last out
+    # split. On the random split, early stopping always picked the epoch 1 model.
+    split = "last" if model_name == "sasrec" else "random"
+    d = get_data(data_dir, split)
     train, val, test = d["train"], d["val"], d["test"]
     n_real, n_items = d["n_users"], d["n_items"]
     rng = np.random.default_rng(cfg["seed"] + 1000)  # fan sampling seed
@@ -76,7 +87,6 @@ def run_one(cfg, data_dir="data/ml-1m", device=None):
 
     full_train = pd.concat([train, extra], ignore_index=True)
     n_users_total = n_real + n_acc
-    model_name = cfg.get("model", "mf")
     if model_name == "sasrec":
         from sasrec import train_sasrec
         sc = cfg["sasrec"]
@@ -86,6 +96,8 @@ def run_one(cfg, data_dir="data/ml-1m", device=None):
                                    max_epochs=sc.get("max_epochs", 200),
                                    patience=sc.get("patience", 10),
                                    seed=cfg["seed"], device=device)
+        # test is each user's last item, so score from the history up to it (train + val)
+        model.set_history(pd.concat([full_train, val], ignore_index=True), n_users_total)
     else:
         model, info = train_mf(full_train, val, n_users_total, n_items, cfg["dim"],
                                reg=cfg["reg"], lr=cfg["lr"], seed=cfg["seed"], device=device)
@@ -97,6 +109,7 @@ def run_one(cfg, data_dir="data/ml-1m", device=None):
     out = dict(cfg)
     out.update({
         "model": model_name,
+        "split": split,
         # MF reports RMSE; SASRec ignores rating values, so it reports val Recall@10 instead
         "val_rmse": info.get("val_rmse", float("nan")),
         "test_rmse": rmse(model, test, info["device"]) if model_name == "mf" else float("nan"),

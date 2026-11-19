@@ -83,24 +83,31 @@ Filter runs later: `python sweep.py --filter 20 --out results/filter20.jsonl` (a
 `sasrec.py` adds a small SASRec (self attention over each account's rating history in
 timestamp order, 2 blocks, 2 heads, full softmax next item loss, early stopping on
 validation Recall@10). Settings are in the `sasrec` block of `config.json` (dim 64,
-lr 0.001, max length 200, dropout 0.2, seeds 0 to 4 like MF). Same split, targets, fan
-fractions, fans, filter, ranking, Recall@10 and hit rate as MF, so results are directly
-comparable.
+lr 0.001, max length 200, dropout 0.2, seeds 0 to 4 like MF). Same targets, fan
+fractions, fans, filter, ranking, Recall@10 and hit rate as MF, but a leave last out
+split (see below), so compare attack effects within each model, not raw Recall@10
+across models.
+
+Use a new output file (`results/sasrec_loo.jsonl`). The old `results/sasrec.jsonl` came
+from the random split, where early stopping kept the epoch 1 model in every run; the
+sweep would skip those runs if you reused that file.
 
 ```
 # 1. time one run first (watch the seconds column; epochs is in the jsonl)
-python sweep.py --model sasrec --strategies none --seeds 0 --out results/sasrec.jsonl
+python sweep.py --model sasrec --strategies none --seeds 0 --out results/sasrec_loo.jsonl
 # 2. main SASRec sweep: none, blend in, random over 5 seeds (285 runs incl. step 1)
-python sweep.py --model sasrec --strategies none blend_in random --out results/sasrec.jsonl
+python sweep.py --model sasrec --strategies none blend_in random --out results/sasrec_loo.jsonl
 # 3. target only at one seed (48 runs; should show zero effect, see below)
-python sweep.py --model sasrec --strategies target_only --seeds 0 --out results/sasrec.jsonl
+python sweep.py --model sasrec --strategies target_only --seeds 0 --out results/sasrec_loo.jsonl
 # 4. analysis next to MF
-python analyze.py results/main.jsonl results/sasrec.jsonl --threshold 0.01 --outdir results/sasrec_t001
+python analyze.py results/main.jsonl results/sasrec_loo.jsonl --threshold 0.01 --outdir results/sasrec_loo_t001
 ```
 
-If one run takes much longer than about a minute on the GPU, cut `sasrec.seeds` to
-`[0, 1, 2]` in `config.json` before step 2. Filter runs work the same way as for MF
-(`--model sasrec --filter 50 --out results/sasrec_filter50.jsonl`).
+Expect about 60 to 80 epochs per run on the leave last out split (CPU check of the no
+fan run: val Recall@10 0.056 after epoch 1, 0.31 at epoch 40, still creeping up after
+60), so roughly 2 to 3 minutes per run on the GPU. If a run is much slower, cut
+`sasrec.seeds` to `[0, 1, 2]` in `config.json` before step 2. Filter runs work the same way as for MF
+(`--model sasrec --filter 50 --out results/sasrec_loo_filter50.jsonl`).
 
 Things that differ from MF (say these in the methods):
 - SASRec ignores rating values. A 1 star rating is an interaction just like a 5 star one.
@@ -108,7 +115,12 @@ Things that differ from MF (say these in the methods):
   training signal. **Target only fans have exactly zero effect on SASRec by construction**
   (checked: Recall@10 change is exactly 0). One seed of target only is enough to show this.
 - Blend in fans rate the target last, after their 20 popular movies.
-- The held out val/test ratings are random per user, not each user's latest ratings, to
-  keep the evaluation identical to MF. This is not the usual leave last out SASRec setup.
+- Split: leave last out, the usual SASRec setup. Each user's last rating (by timestamp,
+  ties broken by item id) is test, the second last is val, the rest is train. Early
+  stopping scores val from the train sequence; test is scored from train + val. Recall@10
+  only counts users whose test rating is >= 4, as for MF. MF keeps the random 80/10/10
+  split. SASRec was first run on MF's random split, but there val Recall@10 peaked after
+  epoch 1 in all 333 runs (learning the sequence hurt prediction of random holdouts), so
+  early stopping kept a nearly untrained, popularity like model.
 - `analyze.py` now groups by model; old result files without a `model` column count as MF.
   SASRec plots are saved as `sasrec_hit_curves_*.png`.
