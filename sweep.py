@@ -71,6 +71,8 @@ def main():
     ap.add_argument("--filter", type=int, default=0, help="min ratings per account, 0 = off")
     ap.add_argument("--n_real", type=int, default=None, help="number of regular users (default 6040)")
     ap.add_argument("--out", default="results/main.jsonl")
+    ap.add_argument("--log_every", type=int, default=10,
+                    help="SASRec only: print training progress every N epochs, 0 = off")
     args = ap.parse_args()
 
     cfg = json.load(open(args.config))
@@ -88,7 +90,9 @@ def main():
     print(f"{len(grid)} runs to do ({len(done)} already in {args.out})", flush=True)
     t0 = time.time()
     for k, c in enumerate(grid, 1):
-        res = run_one(c, data_dir=cfg["data_dir"])
+        print(f"[{k}/{len(grid)}] starting {c['model']} dim {c['dim']} {c['strategy']} "
+              f"n={c['n_accounts']} target={c['target']} seed={c['seed']}", flush=True)
+        res = run_one(c, data_dir=cfg["data_dir"], verbose=args.log_every)
         with open(args.out, "a") as f:
             f.write(json.dumps(res) + "\n")
         el = time.time() - t0

@@ -55,7 +55,7 @@ def hit_rate(recs, users, target, rated_any):
     return float(np.mean([target in recs[row] for row in eligible]))
 
 
-def run_one(cfg, data_dir="data/ml-1m", device=None):
+def run_one(cfg, data_dir="data/ml-1m", device=None, verbose=False):
     """cfg keys: dim, reg, lr, strategy, n_accounts, target, targets, seed, filter_min,
     and optionally model ("mf" default or "sasrec", which also needs cfg["sasrec"]).
 
@@ -95,7 +95,7 @@ def run_one(cfg, data_dir="data/ml-1m", device=None):
                                    n_heads=sc["heads"], dropout=sc["dropout"], n_real=n_real,
                                    max_epochs=sc.get("max_epochs", 200),
                                    patience=sc.get("patience", 10),
-                                   seed=cfg["seed"], device=device)
+                                   seed=cfg["seed"], device=device, verbose=verbose)
         # test is each user's last item, so score from the history up to it (train + val)
         model.set_history(pd.concat([full_train, val], ignore_index=True), n_users_total)
     else:

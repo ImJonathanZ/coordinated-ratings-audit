@@ -109,11 +109,20 @@ fan run: val Recall@10 0.056 after epoch 1, 0.31 at epoch 40, still creeping up 
 `sasrec.seeds` to `[0, 1, 2]` in `config.json` before step 2. Filter runs work the same way as for MF
 (`--model sasrec --filter 50 --out results/sasrec_loo_filter50.jsonl`).
 
+The sweep prints a `[k/N] starting ...` line before each run and, for SASRec, a training
+progress line every 10 epochs (epoch, val Recall@10, best so far, epochs without
+improvement, seconds). Change it with `--log_every N` (0 = off). When the output is
+redirected to a log file, follow it with `Get-Content results\sasrec_loo_sweep.log -Wait -Tail 20`.
+On the full ML-1M sweep, runs took about 146 s and stopped at 39 to 148 epochs (median 76).
+
 Things that differ from MF (say these in the methods):
 - SASRec ignores rating values. A 1 star rating is an interaction just like a 5 star one.
 - It learns from (earlier item -> next item) pairs, so an account with one rating gives no
-  training signal. **Target only fans have exactly zero effect on SASRec by construction**
-  (checked: Recall@10 change is exactly 0). One seed of target only is enough to show this.
+  training signal. **Target only fans have no effect on SASRec by construction.** In the
+  sweep, their hit rates equal the no fan runs. Their Recall@10 change is not exactly 0
+  (about -0.005 to +0.005 per run) because SASRec training on the GPU is not bit
+  reproducible: the same config and seed can give a slightly different model and stopping
+  epoch. Report means over seeds, not single runs. One seed of target only is enough to show this.
 - Blend in fans rate the target last, after their 20 popular movies.
 - Split: leave last out, the usual SASRec setup. Each user's last rating (by timestamp,
   ties broken by item id) is test, the second last is val, the rest is train. Early
