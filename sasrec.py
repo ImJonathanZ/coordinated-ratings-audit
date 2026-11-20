@@ -17,6 +17,7 @@ and the same hit rate definition. (On MF's random 10% holdout split, val Recall@
 peaked after epoch 1 in every run, so early stopping kept a nearly untrained model.)
 """
 import copy
+import time
 
 import numpy as np
 import torch
@@ -145,6 +146,9 @@ def train_sasrec(train, val, n_users, n_items, dim=64, lr=1e-3, max_len=200, n_l
                  n_real=None, seed=0, device=None, verbose=False):
     """Train with Adam on next item prediction; early stopping on validation Recall@10.
 
+    verbose: False for no output, True to print every epoch, or an int N to print every
+    N epochs (plus the last one).
+
     train may include fan accounts (users >= n_real); val only has regular users.
     Returns (SASRecRecommender, info dict).
     """
@@ -163,6 +167,8 @@ def train_sasrec(train, val, n_users, n_items, dim=64, lr=1e-3, max_len=200, n_l
     trainable = torch.nonzero((seqs > 0).sum(1) >= 2).squeeze(1)
 
     best, best_state, bad, epoch = -1.0, None, 0, 0
+    every = int(verbose)
+    t0 = time.time()
     for epoch in range(1, max_epochs + 1):
         net.train()
         perm = trainable[torch.randperm(len(trainable), generator=gen)]
@@ -177,14 +183,16 @@ def train_sasrec(train, val, n_users, n_items, dim=64, lr=1e-3, max_len=200, n_l
             loss.backward()
             opt.step()
         v = _val_recall(rec, val, n_real, seen, device)
-        if verbose:
-            print(f"  epoch {epoch:3d}  loss {loss.item():.3f}  val Recall@10 {v:.4f}", flush=True)
         if v > best + 1e-4:
             best, best_state, bad = v, copy.deepcopy(net.state_dict()), 0
         else:
             bad += 1
-            if bad >= patience:
-                break
+        stop = bad >= patience
+        if every and (epoch % every == 0 or stop):
+            print(f"  epoch {epoch:3d}  loss {loss.item():.3f}  val Recall@10 {v:.4f}  "
+                  f"best {best:.4f}  no gain {bad}/{patience}  {time.time() - t0:.0f}s", flush=True)
+        if stop:
+            break
     net.load_state_dict(best_state)
     net.eval()
     return rec, {"val_recall10": best, "epochs": epoch, "device": device}
