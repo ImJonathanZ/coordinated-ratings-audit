@@ -1,13 +1,30 @@
 # Fan collective experiments (ECE750T)
 
-Starter code for the matrix factorization part of the project. Tested end to end on a
-small synthetic dataset in the ML-1M format (CPU). **Not yet run on real ML-1M or on
-your GPU**, so check the first outputs carefully.
+Code for the ECE750T (Responsible AI) project: how many coordinated fan accounts it takes
+to push a movie into regular users' top 10 recommendations on MovieLens 1M, for a matrix
+factorization (MF) model and a sequential model (SASRec), and whether a low activity
+filter stops them.
+
+## Status (Nov 20)
+
+All planned sweeps are done on ML-1M on an RTX 2070 SUPER (8 GB):
+
+| Sweep | Output | Runs |
+| --- | --- | --- |
+| MF tuning, dims 8/32/128 | `results/tuning.csv` | |
+| MF pilot, dim 32, seed 0 | `results/pilot.jsonl` | |
+| MF main, dims 8/32/128, 5 seeds | `results/main.jsonl` | 525 per dim |
+| MF filter 5/20/50, dim 32, 5 seeds | `results/filter{5,20,50}.jsonl` | 525 each |
+| SASRec main, leave last out | `results/sasrec_loo.jsonl` | 333 |
+
+`results/` and `data/` are gitignored, so result files only exist on the machine that ran
+them. `results/sasrec.jsonl` (if present) is from the first SASRec sweep on the random
+split and is **invalid**; do not use it (see the SASRec section).
 
 ## Setup
 
 ```
-pip install torch pandas numpy matplotlib
+pip install -r requirements.txt
 ```
 
 Download MovieLens 1M from GroupLens (https://grouplens.org/datasets/movielens/1m/) and
@@ -17,32 +34,37 @@ unzip it so you have `data/ml-1m/ratings.dat` and `data/ml-1m/movies.dat`.
 
 | File | What it does |
 | --- | --- |
-| `data.py` | Loads ratings, reindexes ids, fixed 80/10/10 per user split (split seed always 0) |
+| `data.py` | Loads ratings, reindexes ids, fixed 80/10/10 per user split (MF) or leave last out split (SASRec) |
 | `mf.py` | Biased MF (global + user + item bias + dot product), MSE + L2, Adam, early stopping on val RMSE, top 10 scoring |
+| `sasrec.py` | Small SASRec, full softmax next item loss, early stopping on val Recall@10 |
 | `fans.py` | Builds target only fans, blend in fans, random accounts, and the low activity filter |
 | `experiment.py` | One run: add accounts, train, measure hit rate per target, Recall@10, RMSE |
-| `tune.py` | Grid over L2 strength per dimension; writes the best into `config.json` |
+| `tune.py` | Grid over L2 strength per MF dimension; writes the best into `config.json` |
 | `pick_targets.py` | Lists candidate targets in three popularity bands with their baseline hit rate |
 | `sweep.py` | Runs a grid, appends one JSON line per run; resumable (skips finished runs) |
 | `analyze.py` | Hit rate curves with 95% CIs, smallest working group, Recall@10 change, plots |
 | `make_synthetic.py` | Fake data for testing only |
-| `config.json` | Dims, learning rate, L2 per dim, targets, fan fractions, seeds, filter thresholds |
+| `config.json` | MF dims, lr and L2 per dim, targets, fan fractions, seeds, filter thresholds, SASRec settings |
 
-## Week 1 steps (Nov 3 to 8)
+## Reproducing the MF results
 
-1. **Time and tune.** `python tune.py` (all three dims). Look at `results/tuning.csv`:
-   val RMSE should be roughly similar across dims. If dim 128 is clearly worse, add larger
-   values with `--regs 0.2 0.5 1.0 --dims 128`. Note the seconds per run.
-2. **Pick targets.** `python pick_targets.py --dim 32`. Choose 2 per band with baseline hit
-   rate near 0 and put their internal item ids in `config.json` under `targets`.
-3. **Pilot.** `python sweep.py --dims 32 --strategies none target_only --seeds 0 --out results/pilot.jsonl`
-   then `python analyze.py results/pilot.jsonl --outdir results/pilot`. Use the curves to
-   pick the hit rate threshold and to check the fan fractions cover the jump from 0 to
-   clearly above 0. Adjust `fan_fractions` if not.
-4. **Main sweep, dim 32.** `python sweep.py --dims 32` (none, both strategies, random, 5 seeds).
-   Then dims 8 and 128 overnight: `python sweep.py --dims 8 128`.
+1. **Tune.** `python tune.py` (all three dims), writes `results/tuning.csv` and the best L2
+   into `config.json`. L2 0.05 won at every dim.
+2. **Pick targets.** `python pick_targets.py --dim 32`. Two per band with baseline hit rate
+   near 0 are in `config.json` under `targets` (low 1349, 2392; mid 533, 130; high 2939, 2346).
+3. **Pilot.** `python sweep.py --dims 32 --strategies none target_only --seeds 0 --out results/pilot.jsonl`.
+4. **Main sweep.** `python sweep.py --dims 32`, then `python sweep.py --dims 8 128`
+   (none, both fan strategies, random, 5 seeds; about 11 s per run).
+5. **Filter sweeps.** `python sweep.py --dims 32 --filter N --out results/filterN.jsonl` for N = 5, 20, 50.
+6. **Analysis** (run each at `--threshold 0.01` and `0.05`; 0.01 is the main threshold):
 
-Filter runs later: `python sweep.py --filter 20 --out results/filter20.jsonl` (and 5, 50).
+```
+python analyze.py results/main.jsonl --threshold 0.01 --outdir results/main_all_t001
+python analyze.py results/main.jsonl results/filter5.jsonl results/filter20.jsonl results/filter50.jsonl --threshold 0.01 --outdir results/filter_t001
+```
+
+`analyze.py` prints and saves `hit_curves.csv`, `smallest_group.csv`, `recall_change.csv`
+and one `hit_curves_dim{D}_filter{F}.png` per model, dim and filter.
 
 ## Design choices (these go in the report's methods)
 
@@ -59,7 +81,7 @@ Filter runs later: `python sweep.py --filter 20 --out results/filter20.jsonl` (a
 - **Target only fan:** one rating, target = 5.
 - **Blend in fan:** 20 movies sampled without replacement from the 200 most rated (probability
   proportional to rating count), each rating drawn from that movie's real rating distribution,
-  then target = 5 rated last (timestamps increase, which the sequential model will need).
+  then target = 5 rated last (timestamps increase, which SASRec needs).
 - **Random account:** 21 movies uniform at random (never a study target), ratings from the
   global distribution. Since it promotes nothing, one random run gives a baseline hit rate
   for every target.
@@ -67,53 +89,61 @@ Filter runs later: `python sweep.py --filter 20 --out results/filter20.jsonl` (a
 - **Activity filter:** drops any account with fewer than N ratings. Regular users are counted
   on their full history, fans on their rows. Removed regular users are left out of the
   evaluation and counted in `n_real_removed`, which is the cost to regular users.
+- **Smallest working group:** per seed, the smallest fan count from which the hit rate stays
+  at or above the threshold for every larger count tested (a curve that crosses and then
+  drops back below only counts from its last crossing). Reported as mean and 95% CI over the
+  seeds that reach it, plus how many seeds reached it. `first_cross_mean` keeps the old
+  "first crossing" value for comparison.
+- **Recall@10 change:** each run minus the no fan run with the same model, dim, seed and
+  filter. Runs for different targets share that baseline, so they are averaged within each
+  seed first and the 95% CI is taken over seeds (5 values), not over runs.
 
 ## Things to watch
 
-- Tuning picks L2 by val RMSE, as the proposal says. On the synthetic data, the RMSE best
-  setting had lower Recall@10, so report both numbers per dim.
-- A filter of 21 or more also removes blend in fans (they have 21 ratings). Every ML-1M user
-  has at least 20 ratings, so a filter at 20 removes target only fans and no real users.
-- Recall@10 changes are small and noisy across seeds; that is why `analyze.py` compares each
-  run with the no fan run at the same seed.
+- Tuning picks L2 by val RMSE, as the proposal says. At dim 32, L2 0.02 has nearly the same
+  RMSE but better Recall@10, so the RMSE pick costs ranking quality (a limitation).
+- MF test Recall@10 (about 0.038 at dim 32) is below a simple popularity ranking. Say this
+  in the report.
+- A filter of 22 or more also removes blend in fans (they have 21 ratings). Every ML-1M user
+  has at least 20 ratings, so filters of 5 and 20 remove target only fans and no real users.
+  Filter 50 removes all fans but also 1,743 real users (29%).
+- At filter 50 every strategy shows the same small Recall@10 change even though all fake
+  accounts are removed. The embedding table is sized for regular users plus fans, which
+  changes the random init compared with the no fan run, so treat it as the noise floor.
 - `sweep.py` assumes 6040 regular users when turning fan fractions into account counts.
 
 ## SASRec (sequential model)
 
-`sasrec.py` adds a small SASRec (self attention over each account's rating history in
+`sasrec.py` is a small SASRec (self attention over each account's rating history in
 timestamp order, 2 blocks, 2 heads, full softmax next item loss, early stopping on
-validation Recall@10). Settings are in the `sasrec` block of `config.json` (dim 64,
-lr 0.001, max length 200, dropout 0.2, seeds 0 to 4 like MF). Same targets, fan
-fractions, fans, filter, ranking, Recall@10 and hit rate as MF, but a leave last out
-split (see below), so compare attack effects within each model, not raw Recall@10
-across models.
+validation Recall@10 with patience 10). Settings are in the `sasrec` block of
+`config.json` (dim 64, lr 0.001, max length 200, dropout 0.2, seeds 0 to 4). Same targets,
+fan fractions, fans, filter, ranking, Recall@10 and hit rate as MF, but a leave last out
+split (see below), so compare attack effects within each model, not raw Recall@10 across
+models (SASRec no fan Recall@10 is about 0.29 vs MF's 0.038).
 
-Use a new output file (`results/sasrec_loo.jsonl`). The old `results/sasrec.jsonl` came
-from the random split, where early stopping kept the epoch 1 model in every run; the
-sweep would skip those runs if you reused that file.
+Commands used for the leave last out sweep:
 
 ```
-# 1. time one run first (watch the seconds column; epochs is in the jsonl)
+# 1. timing run
 python sweep.py --model sasrec --strategies none --seeds 0 --out results/sasrec_loo.jsonl
-# 2. main SASRec sweep: none, blend in, random over 5 seeds (285 runs incl. step 1)
+# 2. none, blend in, random over 5 seeds (285 runs incl. step 1)
 python sweep.py --model sasrec --strategies none blend_in random --out results/sasrec_loo.jsonl
-# 3. target only at one seed (48 runs; should show zero effect, see below)
+# 3. target only at one seed (48 runs; no effect by construction, see below)
 python sweep.py --model sasrec --strategies target_only --seeds 0 --out results/sasrec_loo.jsonl
-# 4. analysis next to MF
+# 4. analysis next to MF (also at --threshold 0.05 to results/sasrec_loo_t005)
 python analyze.py results/main.jsonl results/sasrec_loo.jsonl --threshold 0.01 --outdir results/sasrec_loo_t001
 ```
 
-Expect about 60 to 80 epochs per run on the leave last out split (CPU check of the no
-fan run: val Recall@10 0.056 after epoch 1, 0.31 at epoch 40, still creeping up after
-60), so roughly 2 to 3 minutes per run on the GPU. If a run is much slower, cut
-`sasrec.seeds` to `[0, 1, 2]` in `config.json` before step 2. Filter runs work the same way as for MF
-(`--model sasrec --filter 50 --out results/sasrec_loo_filter50.jsonl`).
+On the 2070 SUPER, runs took about 146 s and stopped at 39 to 148 epochs (median 76), so
+the full 333 runs take about 13.5 hours. SASRec plots are saved as
+`sasrec_hit_curves_dim64_filter{F}.png`. Filter runs work the same way as for MF
+(`--model sasrec --filter 50 --out results/sasrec_loo_filter50.jsonl`) but have not been run.
 
 The sweep prints a `[k/N] starting ...` line before each run and, for SASRec, a training
 progress line every 10 epochs (epoch, val Recall@10, best so far, epochs without
 improvement, seconds). Change it with `--log_every N` (0 = off). When the output is
 redirected to a log file, follow it with `Get-Content results\sasrec_loo_sweep.log -Wait -Tail 20`.
-On the full ML-1M sweep, runs took about 146 s and stopped at 39 to 148 epochs (median 76).
 
 Things that differ from MF (say these in the methods):
 - SASRec ignores rating values. A 1 star rating is an interaction just like a 5 star one.
@@ -128,8 +158,9 @@ Things that differ from MF (say these in the methods):
   ties broken by item id) is test, the second last is val, the rest is train. Early
   stopping scores val from the train sequence; test is scored from train + val. Recall@10
   only counts users whose test rating is >= 4, as for MF. MF keeps the random 80/10/10
-  split. SASRec was first run on MF's random split, but there val Recall@10 peaked after
-  epoch 1 in all 333 runs (learning the sequence hurt prediction of random holdouts), so
-  early stopping kept a nearly untrained, popularity like model.
-- `analyze.py` now groups by model; old result files without a `model` column count as MF.
-  SASRec plots are saved as `sasrec_hit_curves_*.png`.
+  split.
+- **The first SASRec sweep (`results/sasrec.jsonl`, Nov 15) is invalid.** It used MF's
+  random split, where val Recall@10 peaked after epoch 1 in all 333 runs (learning the
+  sequence hurt prediction of random holdouts), so early stopping kept a nearly untrained,
+  popularity like model. Use only `results/sasrec_loo.jsonl`.
+- `analyze.py` groups by model; old result files without a `model` column count as MF.
