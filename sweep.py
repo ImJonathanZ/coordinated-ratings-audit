@@ -30,7 +30,10 @@ def key(c):
 
 def build_grid(cfg, args):
     n_real = 6040 if args.n_real is None else args.n_real
-    sizes = sorted({max(1, round(f * n_real)) for f in cfg["fan_fractions"]})
+    if args.sizes:
+        sizes = sorted(set(args.sizes))
+    else:
+        sizes = sorted({max(1, round(f * n_real)) for f in cfg["fan_fractions"]})
     grid = []
     if args.model == "sasrec":
         sc = cfg["sasrec"]
@@ -69,6 +72,8 @@ def main():
     ap.add_argument("--strategies", nargs="+", default=["none", "target_only", "blend_in", "random"])
     ap.add_argument("--seeds", type=int, nargs="*")
     ap.add_argument("--filter", type=int, default=0, help="min ratings per account, 0 = off")
+    ap.add_argument("--sizes", type=int, nargs="*",
+                    help="fan account counts to run (default: fan_fractions in config.json)")
     ap.add_argument("--n_real", type=int, default=None, help="number of regular users (default 6040)")
     ap.add_argument("--out", default="results/main.jsonl")
     ap.add_argument("--log_every", type=int, default=10,
