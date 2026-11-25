@@ -44,15 +44,15 @@ def _tensors(df, device):
 
 
 @torch.no_grad()
-def rmse(model, df, device):
+def rmse(model, df, device, rating_max=5.0):
     u, i, r = _tensors(df, device)
     pred, _ = model(u, i)
-    pred = pred.clamp(1, 5)
+    pred = pred.clamp(1, rating_max)
     return torch.sqrt(((pred - r) ** 2).mean()).item()
 
 
 def train_mf(train, val, n_users, n_items, dim, reg=0.05, lr=5e-3, batch_size=4096,
-             max_epochs=60, patience=5, seed=0, device=None, verbose=False):
+             max_epochs=60, patience=5, seed=0, device=None, verbose=False, rating_max=5.0):
     """Train with Adam and early stopping on validation RMSE.
 
     train may include fan accounts; val only has regular users.
@@ -78,7 +78,7 @@ def train_mf(train, val, n_users, n_items, dim, reg=0.05, lr=5e-3, batch_size=40
             loss.backward()
             opt.step()
         model.eval()
-        v = rmse(model, val, device)
+        v = rmse(model, val, device, rating_max)
         if verbose:
             print(f"  epoch {epoch:3d}  val RMSE {v:.4f}")
         if v < best - 1e-4:

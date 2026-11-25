@@ -16,17 +16,19 @@ def _rows(user_ids, items, ratings, base_ts):
                          "timestamp": base_ts + np.arange(n)})
 
 
-def item_rating_dists(train):
-    """For each item, the empirical distribution over ratings 1..5 in train."""
+def item_rating_dists(train, rating_max=5.0):
+    """For each item, the empirical distribution over ratings 1..rating_max in train."""
+    levels = np.arange(1.0, rating_max + 1)
     counts = (train.groupby(["item", "rating"]).size().unstack(fill_value=0)
-              .reindex(columns=[1.0, 2.0, 3.0, 4.0, 5.0], fill_value=0))
+              .reindex(columns=levels, fill_value=0))
     probs = counts.div(counts.sum(axis=1), axis=0)
     return {int(i): row.values for i, row in probs.iterrows()}
 
 
 def make_accounts(strategy, n_accounts, target, train, first_id, n_items, rng,
-                  profile_size=20, top_pop=200, exclude_items=()):
-    """Return a DataFrame of new rating rows.
+                  profile_size=20, top_pop=200, exclude_items=(), rating_max=5.0):
+    """Return a DataFrame of new rating rows. Fans give the target rating_max (5 on
+    ML-1M, 10 on anime).
 
     strategy:
       "target_only": each fan rates only the target (5).
@@ -45,24 +47,24 @@ def make_accounts(strategy, n_accounts, target, train, first_id, n_items, rng,
 
     if strategy == "target_only":
         for a in range(n_accounts):
-            frames.append(_rows(first_id + a, [target], [5.0], base_ts))
+            frames.append(_rows(first_id + a, [target], [rating_max], base_ts))
 
     elif strategy == "blend_in":
         pop = train["item"].value_counts()
         pop = pop[pop.index != target].head(top_pop)
         cand = pop.index.values
         p = pop.values / pop.values.sum()
-        dists = item_rating_dists(train)
-        levels = np.array([1.0, 2.0, 3.0, 4.0, 5.0])
+        dists = item_rating_dists(train, rating_max)
+        levels = np.arange(1.0, rating_max + 1)
         for a in range(n_accounts):
             items = rng.choice(cand, size=profile_size, replace=False, p=p)
             ratings = [rng.choice(levels, p=dists[int(i)]) for i in items]
             frames.append(_rows(first_id + a, list(items) + [target],
-                                ratings + [5.0], base_ts))
+                                ratings + [rating_max], base_ts))
 
     elif strategy == "random":
         allowed = np.setdiff1d(np.arange(n_items), np.asarray(exclude_items, dtype=np.int64))
-        levels = np.array([1.0, 2.0, 3.0, 4.0, 5.0])
+        levels = np.arange(1.0, rating_max + 1)
         g = train["rating"].value_counts(normalize=True).reindex(levels, fill_value=0).values
         for a in range(n_accounts):
             items = rng.choice(allowed, size=profile_size + 1, replace=False)
