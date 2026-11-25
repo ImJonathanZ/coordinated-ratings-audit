@@ -15,7 +15,9 @@ from data import load_titles
 from experiment import get_data, hit_rate
 from mf import top_k, train_mf
 
-BANDS = {"low": (20, 50), "mid": (100, 200), "high": (300, 600)}
+BANDS = {"low": (20, 50), "mid": (100, 200), "high": (300, 600)}  # ML-1M, 6040 users
+# On another dataset the bands are scaled by n_users / 6040, so each band covers the same
+# share of users as on ML-1M (low 0.33-0.83%, mid 1.7-3.3%, high 5-10%).
 
 
 def main():
@@ -30,7 +32,8 @@ def main():
     orig = d["df"].drop_duplicates("item").set_index("item")["orig_item"].to_dict()
 
     model, _ = train_mf(d["train"], d["val"], d["n_users"], d["n_items"], args.dim,
-                        reg=cfg["reg"][str(args.dim)], lr=cfg["lr"], seed=0)
+                        reg=cfg["reg"][str(args.dim)], lr=cfg["lr"], seed=0,
+                        rating_max=d["rating_max"])
     users = np.arange(d["n_users"])
     import pandas as pd
     seen = pd.concat([d["train"], d["val"]]).groupby("user")["item"].apply(np.array).to_dict()
@@ -39,7 +42,9 @@ def main():
     counts = d["df"]["item"].value_counts()
     means = d["df"].groupby("item")["rating"].mean()
     rng = np.random.default_rng(0)
+    scale = d["n_users"] / 6040
     for band, (lo, hi) in BANDS.items():
+        lo, hi = round(lo * scale), round(hi * scale)
         cand = counts[(counts >= lo) & (counts <= hi)].index.values
         pick = rng.choice(cand, size=min(args.per_band, len(cand)), replace=False)
         print(f"\n== {band} band: {lo} to {hi} ratings ({len(cand)} movies), sample of {len(pick)}")

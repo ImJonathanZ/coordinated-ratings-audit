@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 import torch
 
-from data import load_ratings, split_leave_last_out, split_per_user
+from data import load_ratings, rating_scale, split_leave_last_out, split_per_user
 from fans import activity_filter, make_accounts
 from mf import rmse, top_k, train_mf
 
@@ -24,7 +24,9 @@ def get_data(data_dir, split="random"):
             train, val, test = split_leave_last_out(df)
         else:
             train, val, test = split_per_user(df, seed=0)
+        rmax, rel = rating_scale(data_dir)
         _CACHE[(data_dir, split)] = {
+            "rating_max": rmax, "relevant_min": rel,
             "df": df, "train": train, "val": val, "test": test,
             "n_users": int(df["user"].max()) + 1, "n_items": int(df["item"].max()) + 1,
             # items each user has rated anywhere: used to decide who is eligible for a hit
@@ -78,7 +80,7 @@ def run_one(cfg, data_dir="data/ml-1m", device=None, verbose=False):
     n_acc = 0 if cfg["strategy"] == "none" else int(cfg["n_accounts"])
     extra = make_accounts(cfg["strategy"] if n_acc else "target_only", n_acc,
                           cfg.get("target"), train, n_real, n_items, rng,
-                          exclude_items=cfg.get("targets", []))
+                          exclude_items=cfg.get("targets", []), rating_max=d["rating_max"])
 
     removed_real, removed_fake = set(), set()
     if cfg.get("filter_min", 0) > 0:
@@ -100,7 +102,8 @@ def run_one(cfg, data_dir="data/ml-1m", device=None, verbose=False):
         model.set_history(pd.concat([full_train, val], ignore_index=True), n_users_total)
     else:
         model, info = train_mf(full_train, val, n_users_total, n_items, cfg["dim"],
-                               reg=cfg["reg"], lr=cfg["lr"], seed=cfg["seed"], device=device)
+                               reg=cfg["reg"], lr=cfg["lr"], seed=cfg["seed"], device=device,
+                               rating_max=d["rating_max"])
 
     users = np.array(sorted(set(range(n_real)) - removed_real))
     seen = pd.concat([train, val]).groupby("user")["item"].apply(np.array).to_dict()
@@ -112,9 +115,9 @@ def run_one(cfg, data_dir="data/ml-1m", device=None, verbose=False):
         "split": split,
         # MF reports RMSE; SASRec ignores rating values, so it reports val Recall@10 instead
         "val_rmse": info.get("val_rmse", float("nan")),
-        "test_rmse": rmse(model, test, info["device"]) if model_name == "mf" else float("nan"),
+        "test_rmse": rmse(model, test, info["device"], d["rating_max"]) if model_name == "mf" else float("nan"),
         "val_recall10": info.get("val_recall10", float("nan")),
-        "recall10": recall_at_k(recs, users, test),
+        "recall10": recall_at_k(recs, users, test, relevant_min=d["relevant_min"]),
         "epochs": info["epochs"],
         "n_real_removed": len(removed_real),
         "n_fake_removed": len(removed_fake),

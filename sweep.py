@@ -29,7 +29,7 @@ def key(c):
 
 
 def build_grid(cfg, args):
-    n_real = 6040 if args.n_real is None else args.n_real
+    n_real = cfg.get("n_real", 6040) if args.n_real is None else args.n_real
     if args.sizes:
         sizes = sorted(set(args.sizes))
     else:
@@ -74,7 +74,7 @@ def main():
     ap.add_argument("--filter", type=int, default=0, help="min ratings per account, 0 = off")
     ap.add_argument("--sizes", type=int, nargs="*",
                     help="fan account counts to run (default: fan_fractions in config.json)")
-    ap.add_argument("--n_real", type=int, default=None, help="number of regular users (default 6040)")
+    ap.add_argument("--n_real", type=int, default=None, help="number of regular users (default: n_real in config.json, else 6040)")
     ap.add_argument("--out", default="results/main.jsonl")
     ap.add_argument("--log_every", type=int, default=10,
                     help="SASRec only: print training progress every N epochs, 0 = off")

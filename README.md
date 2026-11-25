@@ -164,3 +164,20 @@ Things that differ from MF (say these in the methods):
   sequence hurt prediction of random holdouts), so early stopping kept a nearly untrained,
   popularity like model. Use only `results/sasrec_loo.jsonl`.
 - `analyze.py` groups by model; old result files without a `model` column count as MF.
+
+## Anime replication (MF dim 32 only)
+
+Backup dataset from the proposal: CooperUnion anime recommendations database (Kaggle).
+Put `rating.csv` and `anime.csv` in `data/anime/`. `data.py` drops rating -1 rows (watched,
+not rated), samples 10,000 users with at least 20 ratings (seed 0), then drops anime with
+fewer than 5 and users with fewer than 20 ratings in the sample until stable (9,998 users,
+6,356 anime, 1.32M ratings). The scale is 1 to 10: fans rate 10, relevant for Recall@10 is
+8 or more. Target bands are the ML-1M bands scaled by user count.
+
+```
+python tune.py --config config_anime.json --out results/anime/tuning.csv
+python pick_targets.py --config config_anime.json --dim 32
+python sweep.py --config config_anime.json --dims 32 --out results/anime/main.jsonl
+python analyze.py results/anime/main.jsonl --threshold 0.01 --outdir results/anime/t001
+python popularity.py --data_dir data/anime
+```
